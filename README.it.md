@@ -193,7 +193,8 @@ Plenitude non li pubblica.
 
 ### Gas
 Una fornitura gas ha la sua voce, con le statistiche `plenitude:gas_<chiave>_consumo` (m³) e, con un prezzo o dei
-costi, `plenitude:gas_<chiave>_costo` (EUR), dove la chiave è un breve hash del PDR. Un Smc vale un m³.
+costi, `plenitude:gas_<chiave>_costo` (EUR), dove la chiave è un breve hash del PDR. Il consumo è in m³, come li
+misura il contatore.
 
 L'area clienti dà il gas **un valore al mese** (la lettura del contatore); la vista giornaliera c'è solo per i
 contatori che mandano letture giornaliere. L'integrazione scrive un valore al giorno: i giorni veri dove ci sono,
@@ -201,13 +202,19 @@ altrimenti il valore del mese diviso in parti uguali sui suoi giorni, così ogni
 vista giornaliera non ha un picco il primo del mese. Un mese letto più tardi, o con alcuni giorni veri, viene
 riscritto. Gli ultimi tre mesi vengono richiesti di nuovo a ogni aggiornamento.
 
-**Unità.** Sempre in **Configura**: m³ (un Smc vale un m³, il default) o kWh, Smc × il potere calorifico (PCS) della
-tua bolletta, spesso 10,7 kWh/Smc, per confrontare gas e luce nella dashboard Energia. Se la cambi, le statistiche del
+**Coefficiente C.** L'area clienti dà i m³ misurati dal contatore, mentre la bolletta fattura metri cubi standard:
+Smc = m³ × C, dove C è il coefficiente di conversione scritto in bolletta (dipende da dove si trova la fornitura).
+Inseriscilo in **Configura**: il costo è m³ × C × il prezzo per Smc e, in kWh, la statistica è m³ × C × PCS. Senza (1,
+il default) un m³ vale un Smc, e il costo si discosta dalla bolletta del fattore C. Se lo cambi, le statistiche del
+gas vengono riscritte.
+
+**Unità.** Sempre in **Configura**: m³ del contatore (il default) o kWh, Smc (m³ × C) × il potere calorifico (PCS)
+della tua bolletta, spesso 10,7 kWh/Smc, per confrontare gas e luce nella dashboard Energia. Se la cambi, le statistiche del
 gas vengono riscritte; prezzi e costi restano per Smc. Nella dashboard Energia tutte le fonti gas dovrebbero avere la
 stessa unità: scegli i kWh solo se anche le altre sono in kWh, o se questa è l'unica.
 
-**Prezzo.** In **Configura**: nessun prezzo o un prezzo unico in euro per Smc. I costi si aggiungono come per la luce;
-per una fornitura gas i costi *per kWh* sono per Smc.
+**Prezzo.** In **Configura**: nessun prezzo o un prezzo unico in euro per Smc, applicato ai m³ × C. I costi si
+aggiungono come per la luce; per una fornitura gas i costi *per kWh* sono per Smc.
 
 **Sensori.** *Ultimo mese disponibile* (il suo primo giorno), *Consumo gas dell'ultimo mese* (m³) e, con un prezzo o
 dei costi, *Costo gas dell'ultimo mese*.

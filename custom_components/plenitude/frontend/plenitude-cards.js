@@ -253,9 +253,10 @@ const daysInYear = (y) => (new Date(y, 1, 29).getMonth() === 1 ? 366 : 365);
 
 /** A gas supply: one value per day in m³, a single price per Smc, no bands and no categories. */
 const isGas = (entry) => entry?.commodity === "gas";
-/** kWh per Smc of the gas consumption statistic: the PCS when it is in kWh, 1 when it is in m³. */
+/** Unit of the gas consumption statistic per Smc: the PCS (kWh per Smc) when it is in kWh, 1 / C (m³ of the meter
+ * per Smc, C the conversion coefficient of the bill) when it is in m³. */
 const gasFactor = (entry) => (isGas(entry) && Number(entry.gas_factor) > 0 ? Number(entry.gas_factor) : 1);
-const gasInM3 = (entry) => isGas(entry) && gasFactor(entry) === 1;
+const gasInM3 = (entry) => isGas(entry) && (entry.gas_unit ? entry.gas_unit === "m3" : gasFactor(entry) === 1);
 /** Formatter of the consumption of a supply: kWh, or m³ for gas in m³. */
 const quantityFormat = (entry, f) => (gasInM3(entry) ? f.m3 : f.kwh);
 /** Label of the unit of the consumption (the "kwh" unit of the cards is m³ for gas in m³). */
@@ -281,7 +282,7 @@ const bandHourPrice = (entry, band) =>
   entry.hour_prices?.[band] ??
   ((entry.prices?.[band] ?? 0) + perKwhExtra(entry)) * (1 + percentRate(entry)) + perKwhExtra(entry, true);
 /** Cost of the consumption as parts of a series: the kWh of each band times the price of its hours; for gas, the
- * volume times the price of a Smc (the same for every band). */
+ * Smc of the volume times the price of a Smc (the same for every band). */
 const costParts = (entry) =>
   isGas(entry)
     ? [{ id: entry.statistics.consumo, factor: bandHourPrice(entry, "f1") / gasFactor(entry) }]

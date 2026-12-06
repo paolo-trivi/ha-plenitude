@@ -92,7 +92,9 @@ Same call, `analysis/consumptions`, with the `contractId` and the `houseId` of t
   `startTime` 1 January at 00:00Z, `endTime` 31 December at 23:00Z, as the web app sends them) has data: 12 entries in
   `additionalData`, `{"name": "gen", "startTime": <epoch of the local start of the month>, "endTime": 0,
   "consumption": 123.0, "percentage": 0}`; `consumptionList` is empty. The months not read yet, and those before the
-  supply started, are `0.0`. The unit is the Smc of the meter reading.
+  supply started, are `0.0`. The unit is the m³ measured by the meter, not the Smc of the bill: multiplied by the
+  conversion coefficient C printed on the bill (Smc = m³ × C) they give the Smc billed (checked against the bills of
+  an account).
 - `type` 0, 1 and 2 answer `status: NO_DATA` (`previousStatus: DATA`). The web app has a daily view for gas, for the
   meters that send daily readings; on an account whose supply started the month before it was empty, so the shape of
   its days is not known yet. The integration reads them, if they come, as for electricity (`consumptionList`, days

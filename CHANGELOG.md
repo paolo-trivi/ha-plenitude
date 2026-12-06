@@ -24,6 +24,11 @@ All notable changes to this project are listed here. The format follows
   of "already configured"; when none is usable, a dedicated error lists them.
 
 ### Fixed
+- Gas: the customer area gives the m³ measured by the meter, not Smc, while prices and costs are per Smc: the cost
+  and the kWh were off by the conversion coefficient C of the bill (Smc = m³ × C). The options of a gas supply have
+  the **coefficient C** (Smc per m³, from the bill; 1 by default, as before): the cost is m³ × C × the price per Smc,
+  the kWh m³ × C × PCS, also in the sensors and in the cards. Changing it rewrites the gas statistics. The texts no
+  longer say that a Smc is a m³.
 - Gas: a value of the current month (a self-reading, for example) was spread over all the days of the month, future
   days included. The current month is now spread only once it is over; until then only its real days before today
   are used.
