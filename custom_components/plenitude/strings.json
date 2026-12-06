@@ -155,7 +155,7 @@
       "message": "Plenitude login failed ({error}): retrying later."
     },
     "analysis_unavailable": {
-      "message": "The consumption analysis is not available for the configured supply."
+      "message": "The consumption analysis is not available for the configured supply: check that Energy Meter is on in the Plenitude app."
     },
     "supply_missing": {
       "message": "The configured supply is no longer in the Plenitude account."

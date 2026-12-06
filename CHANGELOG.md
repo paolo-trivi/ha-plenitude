@@ -23,6 +23,11 @@ All notable changes to this project are listed here. The format follows
   the choice of the supply is shown also for a single supply; when the others are configured the flow says so instead
   of "already configured"; when none is usable, a dedicated error lists them.
 
+- Configuration: a supply without the consumption analysis says how to get it: turn on **Energy Meter** in the
+  Plenitude app, then try again after a few minutes (on an account without the analysis, the supplies could be added a
+  few minutes after Energy Meter was turned on). The same hint is in the error of an entry whose supply has no
+  analysis, in the warning of the log and in the README (*Requirements* and *Troubleshooting*).
+
 ### Fixed
 - Gas: a value of the current month (a self-reading, for example) was spread over all the days of the month, future
   days included. The current month is now spread only once it is over; until then only its real days before today

@@ -62,6 +62,9 @@ Un'integrazione di Home Assistant che porta in Home Assistant i consumi di luce 
 - Una fornitura di **luce** per cui l'area clienti mostra l'analisi dei consumi (consumi ogni 15 minuti, di solito
   disponibili con i contatori elettronici di seconda generazione), o una fornitura di **gas** per cui mostra i
   consumi (mensili, o giornalieri con i contatori che mandano letture giornaliere).
+- L'analisi dei consumi arriva con **Energy Meter** nell'app Plenitude: se la configurazione dice che una fornitura
+  è senza analisi dei consumi, attiva Energy Meter nell'app e riprova dopo qualche minuto (vedi
+  [Problemi frequenti](#problemi-frequenti)).
 
 ## Installazione
 
@@ -358,6 +361,11 @@ Per segnalare una vulnerabilità vedi [SECURITY.md](SECURITY.md).
   versioni precedenti perdevano i cookie di sessione (vedi [docs/protocol.md](docs/protocol.md)). Se succede
   ancora, controlla che l'area clienti funzioni da un browser, accendi il log di debug e apri una segnalazione.
   Una volta configurata, l'integrazione rifà il login da sola, al massimo ogni 15 minuti.
+- **"Senza analisi dei consumi" quando aggiungi l'integrazione.** L'area clienti non dà l'analisi dei consumi per
+  quella fornitura. Attiva **Energy Meter** nell'app Plenitude, aspetta qualche minuto e aggiungi di nuovo
+  l'integrazione. Dopo l'attivazione di Energy Meter i primi dati possono arrivare anche dopo qualche giorno: fino
+  ad allora i sensori restano *sconosciuto*. Se la fornitura continua a non essere proposta, apri una segnalazione
+  con l'avviso del log, che elenca le forniture del conto senza i loro codici.
 - **Mancano alcuni giorni.** A volte l'area clienti stessa non ha i dati di alcuni giorni. L'integrazione chiede
   di nuovo i giorni mancanti delle ultime due settimane, una volta al giorno.
 - **Dopo la prima configurazione i sensori restano *sconosciuto*.** Il primo import è ancora in corso: le ultime

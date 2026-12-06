@@ -145,7 +145,7 @@ async def _usable_supplies(hass: HomeAssistant, email: str, password: str) -> tu
             INTEGRATION_VERSION,
             "supplies without the consumption analysis skipped"
             if usable
-            else "no supply with the consumption analysis",
+            else "no supply with the consumption analysis (Energy Meter in the Plenitude app)",
             ", ".join(s.summary() for s in supplies) or "none",
         )
     elif not usable:

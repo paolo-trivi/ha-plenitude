@@ -24,7 +24,8 @@ TEXTS = {
         "gas_model": "Fornitura gas",
         "skipped": "Non disponibili:",
         "skipped_not_yet": "l'area clienti non ne fornisce ancora i consumi",
-        "skipped_no_analysis": "senza analisi dei consumi nell'area clienti",
+        "skipped_no_analysis": "senza analisi dei consumi: attiva Energy Meter nell'app Plenitude, poi riprova tra "
+        "qualche minuto",
     },
     ENGLISH: {
         "title": "Plenitude electricity",
@@ -37,7 +38,8 @@ TEXTS = {
         "gas_model": "Gas supply",
         "skipped": "Not available:",
         "skipped_not_yet": "the customer area does not give its consumption yet",
-        "skipped_no_analysis": "no consumption analysis in the customer area",
+        "skipped_no_analysis": "no consumption analysis: turn on Energy Meter in the Plenitude app, then try again in "
+        "a few minutes",
     },
 }
 

@@ -331,6 +331,7 @@ async def test_no_usable_supply_is_described_without_codes(hass: HomeAssistant) 
     finally:
         logger.removeHandler(handler)
     assert any("supplies of the account: GAS (ATTIVO, RETAIL, analysis no)" in m for m in messages)
+    assert any("Energy Meter in the Plenitude app" in m for m in messages)
     assert not any("99999999999999" in m for m in messages)
 
 
@@ -371,15 +372,19 @@ async def test_only_skipped_supplies(hass: HomeAssistant) -> None:
         result = await hass.config_entries.flow.async_configure(result["flow_id"], CREDENTIALS)
     assert result["type"] is FlowResultType.FORM
     assert result["errors"] == {"base": "supplies_not_ready"}
-    assert "no consumption analysis in the customer area" in result["description_placeholders"]["skipped"]
+    # The reason says how to get the analysis: Energy Meter in the app.
+    skipped = result["description_placeholders"]["skipped"]
+    assert "no consumption analysis: turn on Energy Meter in the Plenitude app" in skipped
 
 
 async def test_reasons_in_italian(hass: HomeAssistant) -> None:
     hass.config.language = "it"
     result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
-    with login_returns([], skipped=[NEW_GAS]):
+    with login_returns([], skipped=[NEW_GAS, NO_ANALYSIS_GAS]):
         result = await hass.config_entries.flow.async_configure(result["flow_id"], CREDENTIALS)
-    assert "l'area clienti non ne fornisce ancora i consumi" in result["description_placeholders"]["skipped"]
+    skipped = result["description_placeholders"]["skipped"]
+    assert "l'area clienti non ne fornisce ancora i consumi" in skipped
+    assert "senza analisi dei consumi: attiva Energy Meter nell'app Plenitude" in skipped
 
 
 async def test_reauth_when_the_supply_is_skipped(hass: HomeAssistant) -> None:
