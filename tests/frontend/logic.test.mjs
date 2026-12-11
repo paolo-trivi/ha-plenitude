@@ -434,6 +434,23 @@ test("gas in kWh: the cost is the kWh divided by the PCS, times the price of a S
   assert.ok(Math.abs(cost.values[0] - 12) < 1e-9); // 100 kWh = 10 Smc
 });
 
+test("gas in m³ with the coefficient C: the cost is m³ × C × the price of a Smc, the unit stays m³", () => {
+  const entry = {
+    commodity: "gas",
+    gas_unit: "m3",
+    gas_factor: 1 / 0.9, // m³ of the meter per Smc
+    statistics: { consumo: "gas_consumo", f1: null, f2: null, f3: null, costo: "gas_costo" },
+    prices: { f1: 1.2, f2: 1.2, f3: 1.2 },
+    hour_prices: { f1: 1.2, f2: 1.2, f3: 1.2 },
+    categories: [],
+    costs: [],
+  };
+  const [cost] = seriesValues(buildSeries(entry, "total", "eur", "it"), { gas_consumo: [100] }, 1);
+  assert.ok(Math.abs(cost.values[0] - 108) < 1e-9); // 100 m³ = 90 Smc
+  assert.equal(vm.runInContext("quantityUnit", sandbox)(entry), "m3");
+  assert.equal(vm.runInContext("quantityUnit", sandbox)({ ...entry, gas_unit: "kwh", gas_factor: 10 }), "kwh");
+});
+
 test("a card without an entry shows the first electricity entry, also after a gas one", () => {
   const pickEntry = vm.runInContext("pickEntry", sandbox);
   const gas = { entry_id: "gas", commodity: "gas" };

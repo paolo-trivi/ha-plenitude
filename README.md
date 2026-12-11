@@ -46,6 +46,7 @@ It is an integration, not an add-on: it works with every installation type (Home
 - [Installation](#installation)
 - [Configuration](#configuration)
 - [What you get](#what-you-get)
+- [Automations](#automations)
 - [Cards](#cards)
 - [How it works](#how-it-works)
 - [Languages](#languages)
@@ -197,7 +198,8 @@ Data arrive about two days late: the last two days stay empty until Plenitude pu
 
 ### Gas
 A gas supply has its own entry, with the statistics `plenitude:gas_<key>_consumo` (m³) and, with a price or costs,
-`plenitude:gas_<key>_costo` (EUR), where the key is a short hash of the PDR. A Smc is counted as a m³.
+`plenitude:gas_<key>_costo` (EUR), where the key is a short hash of the PDR. The consumption is in m³ as measured by
+the meter.
 
 The customer area gives gas **one value per month** (the meter reading); the daily view exists only for the meters
 that send daily readings. The integration writes one value per day: the real days where there are, otherwise the
@@ -205,13 +207,19 @@ value of the month spread evenly over its days, so that every month has its righ
 spike on the first day. A month read later, or with some real days, is rewritten. The last three months are checked
 again at every sync.
 
-**Unit.** Also in **Configure**: m³ (a Smc counted as a m³, the default) or kWh, Smc × the calorific value (PCS) of
+**Coefficient C.** The customer area gives the m³ measured by the meter, while the bill charges standard cubic metres:
+Smc = m³ × C, where C is the conversion coefficient printed on the bill (it depends on where the supply is). Enter it
+in **Configure**: the cost is m³ × C × the price per Smc, and in kWh the statistic is m³ × C × PCS. Without it (1, the
+default) a m³ is counted as a Smc, and the cost differs from the bill by the factor C. Changing it rewrites the gas
+statistics.
+
+**Unit.** Also in **Configure**: m³ of the meter (the default) or kWh, Smc (m³ × C) × the calorific value (PCS) of
 your bill, often 10.7 kWh/Smc, to compare gas and electricity in the Energy dashboard. Changing it rewrites the gas
 statistics; prices and costs stay per Smc. In the Energy dashboard all the gas sources should have the same unit:
 choose kWh only if the others are in kWh too, or if this is the only one.
 
-**Price.** In **Configure**: no price or a single price in euro per Smc. Costs are added as for electricity; for a
-gas supply the costs *per kWh* are per Smc.
+**Price.** In **Configure**: no price or a single price in euro per Smc, applied to m³ × C. Costs are added as for
+electricity; for a gas supply the costs *per kWh* are per Smc.
 
 **Sensors.** *Last month available* (its first day), *Gas consumption of the last month* (m³) and, with a price or
 costs, *Gas cost of the last month*.
@@ -232,6 +240,28 @@ they are the value of the month split evenly, not daily readings.
 **Cards.** Both cards show gas too, choosing the gas entry in their settings: the volume in m³ and the cost, without
 hours, bands or categories (the day view has one value per day). The current bill starts from the period of the last
 data, since gas comes about a month late.
+
+## Automations
+When a sync brings newer data the integration fires the event `plenitude_new_data`: for electricity when a new day
+arrives with all its hours (a day given in part is announced once complete), for gas when a new month is read (a month before the current one: real days or a self-reading of the current
+month are not announced). It is not fired by the first import, nor again after a restart. Data of the event: `entry_id`,
+`title`, `commodity` (`luce` or `gas`), `last_day`, for gas `last_month` (`YYYY-MM`), `consumption` with its `unit`
+(kWh; for gas m³, or kWh when the gas is set in kWh: of the day for electricity, of the month for gas) and `cost`
+(`null` without prices or costs).
+
+```yaml
+triggers:
+  - trigger: event
+    event_type: plenitude_new_data
+    event_data:
+      commodity: gas
+actions:
+  - action: notify.notify
+    data:
+      message: >-
+        Gas {{ trigger.event.data.last_month }}: {{ trigger.event.data.consumption }}
+        {{ trigger.event.data.unit }}
+```
 
 ## Cards
 The integration ships two cards and loads them on every dashboard by itself. You do not need to install them or
@@ -358,6 +388,9 @@ To report a vulnerability, see [SECURITY.md](SECURITY.md).
 - **"Plenitude refused the login".** The password changed, or Plenitude asks for an additional verification. Sign
   in to the customer area with a browser, then open the request to sign in again in **Settings → Devices &
   services** and enter the password.
+- **"Too many attempts".** Plenitude limits the logins made in a short time (Gigya error 403048): it is not a wrong
+  password, and entering it again does not help. Wait a few minutes and try again; once configured, the integration
+  tries again by itself.
 - **"The customer area refuses the data of the account".** Update to 0.3.5 or later: with Home Assistant
   2026.9 earlier versions lost the session cookies (see [docs/protocol.md](docs/protocol.md)). If it still
   happens, check that the customer area works in a browser, turn on the debug log and open an issue. Once
@@ -368,7 +401,8 @@ To report a vulnerability, see [SECURITY.md](SECURITY.md).
   sensors stay *unknown*. If the supply is still not offered, open an issue with the warning of the log, which lists
   the supplies of the account without their codes.
 - **Some days are missing.** The customer area itself sometimes has no data for some days. The integration asks
-  again for the missing days of the last two weeks, once a day.
+  again for the missing or incomplete days of the last two weeks, once a day, and reads again the estimated
+  categories of the days that do not have them yet.
 - **The sensors stay *unknown* after the first configuration.** The first import is still running: the last two
   weeks appear within seconds, the rest in a few minutes (log: *Plenitude: first import, …*).
 - **The cards do not appear** in *Add card*, or a dashboard shows *Custom element doesn't exist:

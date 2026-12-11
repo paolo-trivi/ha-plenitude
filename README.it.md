@@ -46,6 +46,7 @@ Un'integrazione di Home Assistant che porta in Home Assistant i consumi di luce 
 - [Installazione](#installazione)
 - [Configurazione](#configurazione)
 - [Cosa ottieni](#cosa-ottieni)
+- [Automazioni](#automazioni)
 - [Card](#card)
 - [Come funziona](#come-funziona)
 - [Lingue](#lingue)
@@ -196,7 +197,8 @@ Plenitude non li pubblica.
 
 ### Gas
 Una fornitura gas ha la sua voce, con le statistiche `plenitude:gas_<chiave>_consumo` (m³) e, con un prezzo o dei
-costi, `plenitude:gas_<chiave>_costo` (EUR), dove la chiave è un breve hash del PDR. Un Smc vale un m³.
+costi, `plenitude:gas_<chiave>_costo` (EUR), dove la chiave è un breve hash del PDR. Il consumo è in m³, come li
+misura il contatore.
 
 L'area clienti dà il gas **un valore al mese** (la lettura del contatore); la vista giornaliera c'è solo per i
 contatori che mandano letture giornaliere. L'integrazione scrive un valore al giorno: i giorni veri dove ci sono,
@@ -204,13 +206,19 @@ altrimenti il valore del mese diviso in parti uguali sui suoi giorni, così ogni
 vista giornaliera non ha un picco il primo del mese. Un mese letto più tardi, o con alcuni giorni veri, viene
 riscritto. Gli ultimi tre mesi vengono richiesti di nuovo a ogni aggiornamento.
 
-**Unità.** Sempre in **Configura**: m³ (un Smc vale un m³, il default) o kWh, Smc × il potere calorifico (PCS) della
-tua bolletta, spesso 10,7 kWh/Smc, per confrontare gas e luce nella dashboard Energia. Se la cambi, le statistiche del
+**Coefficiente C.** L'area clienti dà i m³ misurati dal contatore, mentre la bolletta fattura metri cubi standard:
+Smc = m³ × C, dove C è il coefficiente di conversione scritto in bolletta (dipende da dove si trova la fornitura).
+Inseriscilo in **Configura**: il costo è m³ × C × il prezzo per Smc e, in kWh, la statistica è m³ × C × PCS. Senza (1,
+il default) un m³ vale un Smc, e il costo si discosta dalla bolletta del fattore C. Se lo cambi, le statistiche del
+gas vengono riscritte.
+
+**Unità.** Sempre in **Configura**: m³ del contatore (il default) o kWh, Smc (m³ × C) × il potere calorifico (PCS)
+della tua bolletta, spesso 10,7 kWh/Smc, per confrontare gas e luce nella dashboard Energia. Se la cambi, le statistiche del
 gas vengono riscritte; prezzi e costi restano per Smc. Nella dashboard Energia tutte le fonti gas dovrebbero avere la
 stessa unità: scegli i kWh solo se anche le altre sono in kWh, o se questa è l'unica.
 
-**Prezzo.** In **Configura**: nessun prezzo o un prezzo unico in euro per Smc. I costi si aggiungono come per la luce;
-per una fornitura gas i costi *per kWh* sono per Smc.
+**Prezzo.** In **Configura**: nessun prezzo o un prezzo unico in euro per Smc, applicato ai m³ × C. I costi si
+aggiungono come per la luce; per una fornitura gas i costi *per kWh* sono per Smc.
 
 **Sensori.** *Ultimo mese disponibile* (il suo primo giorno), *Consumo gas dell'ultimo mese* (m³) e, con un prezzo o
 dei costi, *Costo gas dell'ultimo mese*.
@@ -231,6 +239,28 @@ altezza: sono il valore del mese diviso in parti uguali, non letture giornaliere
 **Card.** Entrambe le card mostrano anche il gas, scegliendo la voce del gas nelle loro impostazioni: il volume in m³ e
 il costo, senza ore, fasce né categorie (la vista del giorno ha un valore al giorno). La bolletta in corso parte dal
 periodo degli ultimi dati, perché il gas arriva circa un mese dopo.
+
+## Automazioni
+Quando un aggiornamento porta dati più recenti l'integrazione lancia l'evento `plenitude_new_data`: per la luce quando
+arriva un giorno nuovo con tutte le sue ore (un giorno dato in parte viene annunciato quando è completo), per il gas quando viene letto un mese nuovo (un mese precedente quello in corso: i giorni reali
+o un'autolettura del mese in corso non vengono annunciati). Non lo lancia il primo import, né di nuovo dopo un riavvio.
+Dati dell'evento: `entry_id`, `title`, `commodity` (`luce` o `gas`), `last_day`, per il gas `last_month` (`AAAA-MM`),
+`consumption` con la sua `unit` (kWh; per il gas m³, o kWh se il gas è impostato in kWh: del giorno per la luce, del
+mese per il gas) e `cost` (`null` senza prezzi né costi).
+
+```yaml
+triggers:
+  - trigger: event
+    event_type: plenitude_new_data
+    event_data:
+      commodity: gas
+actions:
+  - action: notify.notify
+    data:
+      message: >-
+        Gas {{ trigger.event.data.last_month }}: {{ trigger.event.data.consumption }}
+        {{ trigger.event.data.unit }}
+```
 
 ## Card
 L'integrazione porta con sé due card e le carica da sola in ogni dashboard: non vanno installate né aggiunte alle
@@ -357,6 +387,9 @@ Per segnalare una vulnerabilità vedi [SECURITY.md](SECURITY.md).
 - **"Plenitude ha rifiutato il login".** La password è cambiata, o Plenitude chiede una verifica aggiuntiva.
   Accedi all'area clienti con un browser, poi apri la richiesta di nuovo accesso in **Impostazioni → Dispositivi
   e servizi** e inserisci la password.
+- **"Troppi tentativi".** Plenitude limita i login fatti in poco tempo (errore Gigya 403048): non è una password
+  sbagliata, e reinserirla non serve. Aspetta qualche minuto e riprova; una volta configurata, l'integrazione riprova
+  da sola.
 - **"L'area clienti rifiuta i dati del conto".** Aggiorna alla 0.3.5 o successiva: con Home Assistant 2026.9 le
   versioni precedenti perdevano i cookie di sessione (vedi [docs/protocol.md](docs/protocol.md)). Se succede
   ancora, controlla che l'area clienti funzioni da un browser, accendi il log di debug e apri una segnalazione.
@@ -367,7 +400,8 @@ Per segnalare una vulnerabilità vedi [SECURITY.md](SECURITY.md).
   ad allora i sensori restano *sconosciuto*. Se la fornitura continua a non essere proposta, apri una segnalazione
   con l'avviso del log, che elenca le forniture del conto senza i loro codici.
 - **Mancano alcuni giorni.** A volte l'area clienti stessa non ha i dati di alcuni giorni. L'integrazione chiede
-  di nuovo i giorni mancanti delle ultime due settimane, una volta al giorno.
+  di nuovo i giorni mancanti o incompleti delle ultime due settimane, una volta al giorno, e rilegge le categorie
+  stimate dei giorni che non le hanno ancora.
 - **Dopo la prima configurazione i sensori restano *sconosciuto*.** Il primo import è ancora in corso: le ultime
   due settimane compaiono in pochi secondi, il resto in qualche minuto (nel log: *Plenitude: first import, …*).
 - **Le card non compaiono** in *Aggiungi card*, o una dashboard mostra *Custom element doesn't exist:

@@ -1,16 +1,17 @@
 """Gas supplies: the consumption of the customer area as long-term statistics, one value per day.
 
-The customer area gives gas one month at a time: the ``YEARLY`` view has one value per month (Smc), the other
-views answer ``NO_DATA`` (capture of 2026-11-26). The web app also has a daily view, for the meters that send daily
-readings: where it has days, they are used as they are; elsewhere the value of the month is spread evenly over its
-days, so that the Energy dashboard shows the right total of every month without a spike on its first day.
+The customer area gives gas one month at a time: the ``YEARLY`` view has one value per month (m³ measured by the
+meter), the other views answer ``NO_DATA`` (capture of 2026-11-26). The web app also has a daily view, for the
+meters that send daily readings: where it has days, they are used as they are; elsewhere the value of the month is
+spread evenly over its days, so that the Energy dashboard shows the right total of every month without a spike on
+its first day.
 
 Statistics (``{prefix}`` is ``plenitude:gas_<key of the supply>``), one row per day at local midnight, with a
 cumulative ``sum``:
 
-- ``{prefix}_consumo``: m³ (a Smc is counted as a m³);
-- ``{prefix}_costo``: EUR, volume x (price per Smc + costs per Smc), with the percentage costs applied, when a
-  price or an additional cost is configured.
+- ``{prefix}_consumo``: m³ of the meter, or kWh (m³ x C x PCS) when the options say so;
+- ``{prefix}_costo``: EUR, Smc (m³ x the conversion coefficient C of the bill) x (price per Smc + costs per Smc),
+  with the percentage costs applied, when a price or an additional cost is configured.
 
 The history is small (at most a few years of days): every sync that finds something new rewrites all of it, with
 the sums from the first day, so that a month replaced by its real days stays consistent with the others.
@@ -25,9 +26,10 @@ import logging
 from collections.abc import Mapping
 from datetime import date
 from functools import partial
+from typing import Any
 
 from homeassistant.components.recorder.models import StatisticData, StatisticMeanType, StatisticMetaData
-from homeassistant.components.recorder.statistics import async_add_external_statistics
+from homeassistant.components.recorder.statistics import async_add_external_statistics, get_last_statistics
 from homeassistant.const import UnitOfEnergy, UnitOfVolume
 from homeassistant.helpers.update_coordinator import UpdateFailed
 from homeassistant.util import dt as dt_util
@@ -41,9 +43,10 @@ from .const import (
     GAS_HISTORY_YEARS,
     GAS_RECHECK_MONTHS,
     gas_factor,
+    gas_smc_per_m3,
     supply_key,
 )
-from .coordinator import CURRENCY, PlenitudeCoordinator, PlenitudeData, _midnight_utc
+from .coordinator import CURRENCY, PlenitudeCoordinator, PlenitudeData, _local_day, _midnight_utc
 from .costs import hour_price
 from .texts import text
 
@@ -128,8 +131,13 @@ class GasCoordinator(PlenitudeCoordinator):
 
     @property
     def gas_factor(self) -> float:
-        """kWh per Smc of the consumption statistic: the PCS when it is in kWh, 1 in m³."""
+        """Unit of the consumption statistic per m³ of the meter: 1 in m³, C x PCS in kWh."""
         return gas_factor(self.config_entry.options)
+
+    @property
+    def smc_per_m3(self) -> float:
+        """Smc per m³ of the meter (the coefficient C of the bill): prices and costs are per Smc."""
+        return gas_smc_per_m3(self.config_entry.options)
 
     @property
     def smc_price(self) -> float:
@@ -245,22 +253,33 @@ class GasCoordinator(PlenitudeCoordinator):
         digest = hashlib.sha256(
             json.dumps([[d.isoformat(), round(v, 6)] for d, v in sorted(series.items())]).encode()
         ).hexdigest()[:16]
-        factor = self.gas_factor
+        factor, smc = self.gas_factor, self.smc_per_m3
         written = f"{digest}|{signature}|{factor}"
+        if smc != 1.0:  # added only when entered, so that the entries without it are not rewritten
+            written += f"|c={smc}"
         if self._state.get("gas_written") == written:
             return
         first = min(series) if series else None
         previous_first = self._state.get("first_day")
+        # Last day in the recorder, read before anything is cleared.
+        stored = (await self._recorder(get_last_statistics, 1, self.energy_id, True, {"sum"})).get(self.energy_id)
+        stored_last = _local_day(dt_util.utc_from_timestamp(stored[0]["start"])) if stored else None
         if self._state.get("gas_factor", 1.0) != factor:
-            # Other unit (m³ or kWh) or other PCS: the old rows and their unit go.
+            # Other unit (m³ or kWh), other PCS or other C in kWh: the old rows and their unit go.
             self._clear([self.energy_id])
-        if not series or (previous_first and first and first.isoformat() != previous_first):
-            # Rows before the new first day would keep sums that do not follow the new ones.
+        if (
+            not series
+            or (previous_first and first and first.isoformat() != previous_first)
+            # A shorter series (a month no longer read, days no longer given): the rows after its new last day would
+            # stay, with the old values and sums.
+            or (stored_last and stored_last > max(series))
+        ):
+            # Rows outside the new series would keep sums that do not follow the new ones.
             self._clear([self.energy_id, self.cost_id])
         if not self.has_cost:
             self._clear([self.cost_id])
         if series:
-            price = self.smc_price
+            price = self.smc_price * smc  # EUR per m³ of the meter
             energy: list[StatisticData] = []
             cost: list[StatisticData] = []
             total = total_cost = 0.0
@@ -284,6 +303,32 @@ class GasCoordinator(PlenitudeCoordinator):
         self._state["price_signature"] = signature
         await self._written()
 
+    def _event_data(self, data: PlenitudeData) -> tuple[str, dict[str, Any]] | None:
+        """Gas is news once a month: the mark is the last month before the current one with a reading.
+
+        As in the statistics (``gas_series``), a value of the current month is not a reading of a whole month: some
+        real days of December, or a self-reading, must not announce December before November is read, or November
+        would never be announced. The consumption is that month's, in the unit of the statistic; the cost is its Smc
+        (m³ of the meter x the coefficient C) at the price per Smc, as in the cost statistic.
+        """
+        today = dt_util.now(ROME).date()
+        current = (today.year, today.month)
+        read = read_months({month: value for month, value in self._stored_months().items() if month < current})
+        if not read:
+            return None
+        month = max(read)
+        series = gas_series(self._stored_months(), self._stored_days(), today)
+        volume = sum(value for day, value in series.items() if (day.year, day.month) == month)
+        mark = f"{month[0]:04d}-{month[1]:02d}"
+        unit = UnitOfEnergy.KILO_WATT_HOUR if self.gas_factor != 1.0 else UnitOfVolume.CUBIC_METERS
+        return mark, {
+            "last_month": mark,
+            "last_day": data.last_day.isoformat() if data.last_day else None,
+            "consumption": round(volume * self.gas_factor, 3),
+            "unit": unit,
+            "cost": round(volume * self.smc_price * self.smc_per_m3, 2) if self.has_cost else None,
+        }
+
     def _gas_summary(self, series: dict[date, float]) -> PlenitudeData:
         """The last day and the last month with consumption."""
         if not series:
@@ -291,13 +336,14 @@ class GasCoordinator(PlenitudeCoordinator):
         last_day = max(series)
         month = (last_day.year, last_day.month)
         volume = sum(value for day, value in series.items() if (day.year, day.month) == month)
+        price = self.smc_price * self.smc_per_m3  # EUR per m³ of the meter
         return PlenitudeData(
             last_day=last_day,
-            last_day_kwh=round(series[last_day], 3),
-            last_day_cost=round(series[last_day] * self.smc_price, 2) if self.has_cost else None,
+            last_day_kwh=round(series[last_day], 3),  # m³ of the meter
+            last_day_cost=round(series[last_day] * price, 2) if self.has_cost else None,
             last_month=date(*month, 1),
             last_month_volume=round(volume * self.gas_factor, 3),  # in the unit of the statistics
-            last_month_cost=round(volume * self.smc_price, 2) if self.has_cost else None,
+            last_month_cost=round(volume * price, 2) if self.has_cost else None,
         )
 
     async def _summary(self) -> PlenitudeData:

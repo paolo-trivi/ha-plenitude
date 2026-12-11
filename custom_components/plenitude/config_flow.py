@@ -39,6 +39,9 @@ from .const import (
     CONF_COMMODITY,
     CONF_SUPPLY,
     DOMAIN,
+    GAS_C,
+    GAS_C_DEFAULT,
+    GAS_C_RANGE,
     GAS_PCS,
     GAS_PCS_DEFAULT,
     GAS_PCS_RANGE,
@@ -200,7 +203,9 @@ class PlenitudeConfigFlow(ConfigFlow, domain=DOMAIN):
             supplies, self._skipped = await _usable_supplies(self.hass, email, password)
         except PlenitudeAuthError as err:
             _LOGGER.warning("Plenitude %s: login refused by Plenitude: %s", INTEGRATION_VERSION, safe_error(err))
-            return [], "invalid_auth"
+            if err.rate_limited:
+                return [], "too_many_requests"  # not a wrong password: entering it again would not help
+            return [], "invalid_auth" if err.needs_user else "cannot_connect"
         except PlenitudeSessionExpired as err:
             # Login accepted, but the customer area refuses the data of the account (HTTP 401 from the services of
             # the account; on 2026-11-22 the cause was the cookie paths, see api._fix_cookie_paths). The login was
@@ -324,7 +329,8 @@ class PlenitudeOptionsFlow(OptionsFlowWithReload):
 
     def __init__(self) -> None:
         self._mode = PRICE_NONE
-        # Gas: unit of the statistics (m³ or kWh) and PCS, chosen with the kind of price and kept with the prices.
+        # Gas: unit of the statistics (m³ or kWh), coefficient C and PCS, chosen with the kind of price and kept with
+        # the prices.
         self._unit: dict[str, Any] = {}
 
     @property
@@ -336,6 +342,11 @@ class PlenitudeOptionsFlow(OptionsFlowWithReload):
         if user_input is not None:
             if self._gas:
                 self._unit = {GAS_UNIT: user_input.get(GAS_UNIT, GAS_UNIT_M3)}
+                smc, error = parse_number(user_input.get(GAS_C) or GAS_C_DEFAULT, *GAS_C_RANGE)
+                if smc is None or error:
+                    errors[GAS_C] = "invalid_c"
+                else:
+                    self._unit[GAS_C] = smc
                 if self._unit[GAS_UNIT] == GAS_UNIT_KWH:
                     pcs, error = parse_number(user_input.get(GAS_PCS) or GAS_PCS_DEFAULT, *GAS_PCS_RANGE)
                     if pcs is None or error:
@@ -359,9 +370,13 @@ class PlenitudeOptionsFlow(OptionsFlowWithReload):
         fields[vol.Required(GAS_UNIT, default=current.get(GAS_UNIT, GAS_UNIT_M3))] = SelectSelector(
             SelectSelectorConfig(options=list(GAS_UNITS), mode=SelectSelectorMode.LIST, translation_key=GAS_UNIT)
         )
+        fields[vol.Optional(GAS_C)] = TextSelector(TextSelectorConfig(suffix="Smc/m³"))
         fields[vol.Optional(GAS_PCS)] = TextSelector(TextSelectorConfig(suffix="kWh/Smc"))
         lang = self.hass.config.language
-        known = user_input or {GAS_PCS: format_number(current.get(GAS_PCS, GAS_PCS_DEFAULT), lang)}
+        known = user_input or {
+            GAS_C: format_number(current.get(GAS_C, GAS_C_DEFAULT), lang),
+            GAS_PCS: format_number(current.get(GAS_PCS, GAS_PCS_DEFAULT), lang),
+        }
         return self.async_show_form(
             step_id="gas",
             data_schema=self.add_suggested_values_to_schema(vol.Schema(fields), known),

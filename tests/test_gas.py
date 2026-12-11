@@ -309,6 +309,41 @@ async def test_self_reading_of_the_current_month(
     assert gas_sensor(hass, "ultimo_mese").state == "2026-11-01"
 
 
+async def test_a_shorter_series_leaves_no_rows_behind(
+    recorder_mock, hass: HomeAssistant, freezer, gas_portal: GasPortal
+) -> None:
+    """Days that are no longer in the series (real days the daily view no longer gives, a reading withdrawn) do not
+    stay in the statistics with their old values and sums."""
+    freezer.move_to(datetime(2026, 11, 26, 12, tzinfo=ROME))
+    gas_portal.months = {(2026, 10): 31.0}
+    gas_portal.gas_days = {date(2026, 11, 1): 2.0, date(2026, 11, 2): 3.0}  # real days of the current month
+    entry = await setup_gas(hass, {PRICE_MODE: "single", "price": 1.2})
+    assert len(await rows(hass, VOLUME)) == 33
+
+    gas_portal.gas_days = {}  # the daily view no longer gives them
+    freezer.move_to(datetime(2026, 11, 27, 12, tzinfo=ROME))
+    await entry.runtime_data.async_refresh()
+    await hass.async_block_till_done()
+    for statistic_id, total in ((VOLUME, 31.0), (COST, 31.0 * 1.2)):
+        data = await rows(hass, statistic_id)
+        assert len(data) == 31 and data[-1]["start"] == datetime(2026, 10, 31, tzinfo=ROME).timestamp()
+        assert data[-1]["sum"] == pytest.approx(total)
+
+    # November is read on 3 December, then the reading is withdrawn (the month is 0 again, as before a reading).
+    gas_portal.months[(2026, 11)] = 30.0
+    freezer.move_to(datetime(2026, 12, 3, 12, tzinfo=ROME))
+    await entry.runtime_data.async_refresh()
+    await hass.async_block_till_done()
+    assert len(await rows(hass, VOLUME)) == 61
+    gas_portal.months[(2026, 11)] = 0.0
+    freezer.move_to(datetime(2026, 12, 4, 12, tzinfo=ROME))
+    await entry.runtime_data.async_refresh()
+    await hass.async_block_till_done()
+    volume = await rows(hass, VOLUME)
+    assert len(volume) == 31 and volume[-1]["sum"] == pytest.approx(31.0)
+    assert gas_sensor(hass, "ultimo_mese").state == "2026-10-01"
+
+
 async def test_gas_without_data(recorder_mock, hass: HomeAssistant, freezer, gas_portal: GasPortal) -> None:
     freezer.move_to(datetime(2026, 11, 26, 12, tzinfo=ROME))
     await setup_gas(hass, {PRICE_MODE: "none"})
@@ -371,7 +406,7 @@ async def test_gas_options_have_a_single_price(hass: HomeAssistant) -> None:
         assert result["step_id"] == "gas_price"
         result = await hass.config_entries.options.async_configure(result["flow_id"], {"price": "1,25"})
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert entry.options == {PRICE_MODE: "single", "price": 1.25, "gas_unit": "m3"}
+    assert entry.options == {PRICE_MODE: "single", "price": 1.25, "gas_unit": "m3", "gas_c": 1.0}
 
 
 async def test_gas_options_in_kwh(hass: HomeAssistant) -> None:
@@ -393,7 +428,65 @@ async def test_gas_options_in_kwh(hass: HomeAssistant) -> None:
             result["flow_id"], {PRICE_MODE: "none", "gas_unit": "kwh", "gas_pcs": "10,57"}
         )
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert entry.options == {PRICE_MODE: "none", "gas_unit": "kwh", "gas_pcs": 10.57}
+    assert entry.options == {PRICE_MODE: "none", "gas_unit": "kwh", "gas_c": 1.0, "gas_pcs": 10.57}
+
+
+async def test_gas_options_with_the_coefficient_c(hass: HomeAssistant) -> None:
+    """The conversion coefficient C of the bill, typed with a comma or a point, in a plausible range."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Plenitude gas",
+        unique_id=supply_key(PDR),
+        data={**CREDENTIALS, CONF_SUPPLY: supply_key(PDR), CONF_COMMODITY: COMMODITY_GAS},
+        options={PRICE_MODE: "none"},
+    )
+    entry.add_to_hass(hass)
+    with patch("custom_components.plenitude.async_setup_entry", AsyncMock(return_value=True)):
+        result = await hass.config_entries.options.async_init(entry.entry_id)
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {PRICE_MODE: "none", "gas_unit": "m3", "gas_c": "1,5"}
+        )
+        assert result["errors"] == {"gas_c": "invalid_c"}
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {PRICE_MODE: "none", "gas_unit": "m3", "gas_c": "0,95"}
+        )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert entry.options == {PRICE_MODE: "none", "gas_unit": "m3", "gas_c": 0.95}
+
+
+async def test_gas_cost_with_the_coefficient_c(
+    recorder_mock, hass: HomeAssistant, freezer, gas_portal: GasPortal
+) -> None:
+    """The customer area gives m³ of the meter, prices are per Smc: Smc = m³ x C. The volume stays in m³, the cost
+    is m³ x C x price; in kWh the statistic is m³ x C x PCS. Changing C rewrites the statistics."""
+    freezer.move_to(datetime(2026, 11, 26, 12, tzinfo=ROME))
+    gas_portal.months = {(2026, 10): 31.0}  # m³, made up
+    entry = await setup_gas(hass, {PRICE_MODE: "single", "price": 1.2, "gas_unit": "m3", "gas_c": 0.9})
+    volume = await rows(hass, VOLUME)
+    assert len(volume) == 31 and volume[-1]["sum"] == pytest.approx(31.0)  # m³ as the meter measures them
+    assert (await rows(hass, COST))[-1]["sum"] == pytest.approx(31.0 * 0.9 * 1.2)
+    assert float(gas_sensor(hass, "consumo_ultimo_mese").state) == pytest.approx(31.0)
+    assert float(gas_sensor(hass, "costo_ultimo_mese").state) == pytest.approx(round(31.0 * 0.9 * 1.2, 2))
+    connection = MagicMock()
+    ws_info(hass, connection, {"id": 1, "type": f"{DOMAIN}/info"})
+    [info] = connection.send_result.call_args.args[1]["entries"]
+    assert info["gas_unit"] == "m3" and info["gas_factor"] == pytest.approx(1 / 0.9)  # m³ per Smc
+
+    options = {PRICE_MODE: "single", "price": 1.2, "gas_unit": "kwh", "gas_c": 0.9, "gas_pcs": 10.0}
+    hass.config_entries.async_update_entry(entry, options=options)
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert (await rows(hass, VOLUME))[-1]["sum"] == pytest.approx(31.0 * 0.9 * 10.0)
+    assert (await rows(hass, COST))[-1]["sum"] == pytest.approx(31.0 * 0.9 * 1.2)
+    ws_info(hass, connection, {"id": 2, "type": f"{DOMAIN}/info"})
+    [info] = connection.send_result.call_args.args[1]["entries"]
+    assert info["gas_unit"] == "kwh" and info["gas_factor"] == pytest.approx(10.0)  # kWh per Smc
+
+    hass.config_entries.async_update_entry(entry, options={**options, "gas_c": 1.0})
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert (await rows(hass, VOLUME))[-1]["sum"] == pytest.approx(31.0 * 10.0)
+    assert (await rows(hass, COST))[-1]["sum"] == pytest.approx(31.0 * 1.2)
 
 
 async def test_gas_statistics_in_kwh(recorder_mock, hass: HomeAssistant, freezer, gas_portal: GasPortal) -> None:
