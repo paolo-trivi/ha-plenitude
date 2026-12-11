@@ -46,6 +46,7 @@ It is an integration, not an add-on: it works with every installation type (Home
 - [Installation](#installation)
 - [Configuration](#configuration)
 - [What you get](#what-you-get)
+- [Automations](#automations)
 - [Cards](#cards)
 - [How it works](#how-it-works)
 - [Languages](#languages)
@@ -237,6 +238,28 @@ they are the value of the month split evenly, not daily readings.
 hours, bands or categories (the day view has one value per day). The current bill starts from the period of the last
 data, since gas comes about a month late.
 
+## Automations
+When a sync brings newer data the integration fires the event `plenitude_new_data`: for electricity when a new day
+arrives with all its hours (a day given in part is announced once complete), for gas when a new month is read (a month before the current one: real days or a self-reading of the current
+month are not announced). It is not fired by the first import, nor again after a restart. Data of the event: `entry_id`,
+`title`, `commodity` (`luce` or `gas`), `last_day`, for gas `last_month` (`YYYY-MM`), `consumption` with its `unit`
+(kWh; for gas m³, or kWh when the gas is set in kWh: of the day for electricity, of the month for gas) and `cost`
+(`null` without prices or costs).
+
+```yaml
+triggers:
+  - trigger: event
+    event_type: plenitude_new_data
+    event_data:
+      commodity: gas
+actions:
+  - action: notify.notify
+    data:
+      message: >-
+        Gas {{ trigger.event.data.last_month }}: {{ trigger.event.data.consumption }}
+        {{ trigger.event.data.unit }}
+```
+
 ## Cards
 The integration ships two cards and loads them on every dashboard by itself. You do not need to install them or
 to add them as resources. In a dashboard select **Edit → Add card**, search for **Plenitude** and configure them
@@ -362,12 +385,16 @@ To report a vulnerability, see [SECURITY.md](SECURITY.md).
 - **"Plenitude refused the login".** The password changed, or Plenitude asks for an additional verification. Sign
   in to the customer area with a browser, then open the request to sign in again in **Settings → Devices &
   services** and enter the password.
+- **"Too many attempts".** Plenitude limits the logins made in a short time (Gigya error 403048): it is not a wrong
+  password, and entering it again does not help. Wait a few minutes and try again; once configured, the integration
+  tries again by itself.
 - **"The customer area refuses the data of the account".** Update to 0.3.5 or later: with Home Assistant
   2026.9 earlier versions lost the session cookies (see [docs/protocol.md](docs/protocol.md)). If it still
   happens, check that the customer area works in a browser, turn on the debug log and open an issue. Once
   configured, the integration signs in again by itself, at most every 15 minutes.
 - **Some days are missing.** The customer area itself sometimes has no data for some days. The integration asks
-  again for the missing days of the last two weeks, once a day.
+  again for the missing or incomplete days of the last two weeks, once a day, and reads again the estimated
+  categories of the days that do not have them yet.
 - **The sensors stay *unknown* after the first configuration.** The first import is still running: the last two
   weeks appear within seconds, the rest in a few minutes (log: *Plenitude: first import, …*).
 - **The cards do not appear** in *Add card*, or a dashboard shows *Custom element doesn't exist:

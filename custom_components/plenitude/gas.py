@@ -26,9 +26,10 @@ import logging
 from collections.abc import Mapping
 from datetime import date
 from functools import partial
+from typing import Any
 
 from homeassistant.components.recorder.models import StatisticData, StatisticMeanType, StatisticMetaData
-from homeassistant.components.recorder.statistics import async_add_external_statistics
+from homeassistant.components.recorder.statistics import async_add_external_statistics, get_last_statistics
 from homeassistant.const import UnitOfEnergy, UnitOfVolume
 from homeassistant.helpers.update_coordinator import UpdateFailed
 from homeassistant.util import dt as dt_util
@@ -45,7 +46,7 @@ from .const import (
     gas_smc_per_m3,
     supply_key,
 )
-from .coordinator import CURRENCY, PlenitudeCoordinator, PlenitudeData, _midnight_utc
+from .coordinator import CURRENCY, PlenitudeCoordinator, PlenitudeData, _local_day, _midnight_utc
 from .costs import hour_price
 from .texts import text
 
@@ -260,11 +261,20 @@ class GasCoordinator(PlenitudeCoordinator):
             return
         first = min(series) if series else None
         previous_first = self._state.get("first_day")
+        # Last day in the recorder, read before anything is cleared.
+        stored = (await self._recorder(get_last_statistics, 1, self.energy_id, True, {"sum"})).get(self.energy_id)
+        stored_last = _local_day(dt_util.utc_from_timestamp(stored[0]["start"])) if stored else None
         if self._state.get("gas_factor", 1.0) != factor:
             # Other unit (m³ or kWh), other PCS or other C in kWh: the old rows and their unit go.
             self._clear([self.energy_id])
-        if not series or (previous_first and first and first.isoformat() != previous_first):
-            # Rows before the new first day would keep sums that do not follow the new ones.
+        if (
+            not series
+            or (previous_first and first and first.isoformat() != previous_first)
+            # A shorter series (a month no longer read, days no longer given): the rows after its new last day would
+            # stay, with the old values and sums.
+            or (stored_last and stored_last > max(series))
+        ):
+            # Rows outside the new series would keep sums that do not follow the new ones.
             self._clear([self.energy_id, self.cost_id])
         if not self.has_cost:
             self._clear([self.cost_id])
@@ -292,6 +302,31 @@ class GasCoordinator(PlenitudeCoordinator):
         self._state["gas_factor"] = factor
         self._state["price_signature"] = signature
         await self._written()
+
+    def _event_data(self, data: PlenitudeData) -> tuple[str, dict[str, Any]] | None:
+        """Gas is news once a month: the mark is the last month before the current one with a reading.
+
+        As in the statistics (``gas_series``), a value of the current month is not a reading of a whole month: some
+        real days of December, or a self-reading, must not announce December before November is read, or November
+        would never be announced. The consumption is that month's, in the unit of the statistic.
+        """
+        today = dt_util.now(ROME).date()
+        current = (today.year, today.month)
+        read = read_months({month: value for month, value in self._stored_months().items() if month < current})
+        if not read:
+            return None
+        month = max(read)
+        series = gas_series(self._stored_months(), self._stored_days(), today)
+        volume = sum(value for day, value in series.items() if (day.year, day.month) == month)
+        mark = f"{month[0]:04d}-{month[1]:02d}"
+        unit = UnitOfEnergy.KILO_WATT_HOUR if self.gas_factor != 1.0 else UnitOfVolume.CUBIC_METERS
+        return mark, {
+            "last_month": mark,
+            "last_day": data.last_day.isoformat() if data.last_day else None,
+            "consumption": round(volume * self.gas_factor, 3),
+            "unit": unit,
+            "cost": round(volume * self.smc_price, 2) if self.has_cost else None,
+        }
 
     def _gas_summary(self, series: dict[date, float]) -> PlenitudeData:
         """The last day and the last month with consumption."""

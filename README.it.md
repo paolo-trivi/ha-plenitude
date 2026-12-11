@@ -46,6 +46,7 @@ Un'integrazione di Home Assistant che porta in Home Assistant i consumi di luce 
 - [Installazione](#installazione)
 - [Configurazione](#configurazione)
 - [Cosa ottieni](#cosa-ottieni)
+- [Automazioni](#automazioni)
 - [Card](#card)
 - [Come funziona](#come-funziona)
 - [Lingue](#lingue)
@@ -236,6 +237,28 @@ altezza: sono il valore del mese diviso in parti uguali, non letture giornaliere
 il costo, senza ore, fasce né categorie (la vista del giorno ha un valore al giorno). La bolletta in corso parte dal
 periodo degli ultimi dati, perché il gas arriva circa un mese dopo.
 
+## Automazioni
+Quando un aggiornamento porta dati più recenti l'integrazione lancia l'evento `plenitude_new_data`: per la luce quando
+arriva un giorno nuovo con tutte le sue ore (un giorno dato in parte viene annunciato quando è completo), per il gas quando viene letto un mese nuovo (un mese precedente quello in corso: i giorni reali
+o un'autolettura del mese in corso non vengono annunciati). Non lo lancia il primo import, né di nuovo dopo un riavvio.
+Dati dell'evento: `entry_id`, `title`, `commodity` (`luce` o `gas`), `last_day`, per il gas `last_month` (`AAAA-MM`),
+`consumption` con la sua `unit` (kWh; per il gas m³, o kWh se il gas è impostato in kWh: del giorno per la luce, del
+mese per il gas) e `cost` (`null` senza prezzi né costi).
+
+```yaml
+triggers:
+  - trigger: event
+    event_type: plenitude_new_data
+    event_data:
+      commodity: gas
+actions:
+  - action: notify.notify
+    data:
+      message: >-
+        Gas {{ trigger.event.data.last_month }}: {{ trigger.event.data.consumption }}
+        {{ trigger.event.data.unit }}
+```
+
 ## Card
 L'integrazione porta con sé due card e le carica da sola in ogni dashboard: non vanno installate né aggiunte alle
 risorse. In una dashboard scegli **Modifica → Aggiungi card**, cerca **Plenitude** e configurale dall'editor
@@ -361,12 +384,16 @@ Per segnalare una vulnerabilità vedi [SECURITY.md](SECURITY.md).
 - **"Plenitude ha rifiutato il login".** La password è cambiata, o Plenitude chiede una verifica aggiuntiva.
   Accedi all'area clienti con un browser, poi apri la richiesta di nuovo accesso in **Impostazioni → Dispositivi
   e servizi** e inserisci la password.
+- **"Troppi tentativi".** Plenitude limita i login fatti in poco tempo (errore Gigya 403048): non è una password
+  sbagliata, e reinserirla non serve. Aspetta qualche minuto e riprova; una volta configurata, l'integrazione riprova
+  da sola.
 - **"L'area clienti rifiuta i dati del conto".** Aggiorna alla 0.3.5 o successiva: con Home Assistant 2026.9 le
   versioni precedenti perdevano i cookie di sessione (vedi [docs/protocol.md](docs/protocol.md)). Se succede
   ancora, controlla che l'area clienti funzioni da un browser, accendi il log di debug e apri una segnalazione.
   Una volta configurata, l'integrazione rifà il login da sola, al massimo ogni 15 minuti.
 - **Mancano alcuni giorni.** A volte l'area clienti stessa non ha i dati di alcuni giorni. L'integrazione chiede
-  di nuovo i giorni mancanti delle ultime due settimane, una volta al giorno.
+  di nuovo i giorni mancanti o incompleti delle ultime due settimane, una volta al giorno, e rilegge le categorie
+  stimate dei giorni che non le hanno ancora.
 - **Dopo la prima configurazione i sensori restano *sconosciuto*.** Il primo import è ancora in corso: le ultime
   due settimane compaiono in pochi secondi, il resto in qualche minuto (nel log: *Plenitude: first import, …*).
 - **Le card non compaiono** in *Aggiungi card*, o una dashboard mostra *Custom element doesn't exist:

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections import Counter
 from collections.abc import Awaitable, Callable, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
@@ -63,6 +64,7 @@ from .const import (
     CONF_COMMODITY,
     CONF_SUPPLY,
     DOMAIN,
+    EVENT_NEW_DATA,
     FIRST_RESULTS_DAYS,
     HISTORY_EMPTY_RUN,
     HISTORY_MAX_DAYS,
@@ -105,6 +107,8 @@ class PlenitudeData:
     last_day: date | None = None
     last_day_kwh: float | None = None
     last_day_cost: float | None = None
+    # Electricity: the hours with data of the last day; a day given in part (provisional data) has fewer.
+    last_day_hours: int | None = None
     # Gas: the last month with a reading (its first day), its volume in m³ (Smc) and its cost.
     last_month: date | None = None
     last_month_volume: float | None = None
@@ -126,6 +130,11 @@ def _local_day(moment: datetime) -> date:
     return moment.astimezone(ROME).date()
 
 
+def _day_hours(day: date) -> int:
+    """Hours of a local day: 23 or 25 on the days the clock changes, 24 otherwise."""
+    return (_midnight_utc(day + timedelta(days=1)) - _midnight_utc(day)) // timedelta(hours=1)
+
+
 def session_store(hass: HomeAssistant, entry_id: str) -> Store[dict[str, Any]]:
     """Session and import state of one entry. Tokens and cookies are secrets: readable by the owner only."""
     return Store(hass, STORAGE_VERSION, f"{DOMAIN}.{entry_id}", private=True)
@@ -140,12 +149,20 @@ async def async_close_login(hass: HomeAssistant, entry_id: str) -> None:
     store = session_store(hass, entry_id)
     state = await store.async_load() or {}
     if (state.get("session") or {}).get("login_token"):
+        # The portal session is closed too, as the web app does: its logout needs the customer code, which is in the
+        # stored supply. Without it (an entry that never found its supply) only the Gigya login is closed.
+        supply = state.get("supply") or {}
+        account = (
+            Account(client_code=supply["client_code"], account_code=supply["account_code"])
+            if supply.get("client_code") and supply.get("account_code")
+            else None
+        )
         session = async_create_clientsession(hass, auto_cleanup=False, cookie_jar=aiohttp.CookieJar())
         try:
             client = PlenitudeClient(session)
             client.import_state(state["session"])
             async with asyncio.timeout(30):
-                await client.logout()
+                await client.logout(account)
         except (TimeoutError, aiohttp.ClientError, PlenitudeError) as err:
             _LOGGER.debug("Logout of the removed entry failed: %s", safe_error(err))
         finally:
@@ -303,15 +320,18 @@ class PlenitudeCoordinator(DataUpdateCoordinator[PlenitudeData]):
                 self._state["login_at"] = dt_util.utcnow().isoformat()
                 _LOGGER.debug("New login with the password")
         except PlenitudeAuthError as err:
-            # Gigya codes 401xxx and 403xxx: credentials refused, CAPTCHA, locked account. Asking the user is
-            # the only way out; anything else (5xxxxx) is temporary.
+            # Credentials refused, CAPTCHA, locked account, account pending verification: asking the user is the only
+            # way out. The rate limit (403048: too many requests, not a wrong password) and anything else (5xxxxx)
+            # are temporary.
             placeholders = {"error": safe_error(err)}
-            if err.code // 1000 in (401, 403):
+            if err.needs_user:
                 raise ConfigEntryAuthFailed(
                     translation_domain=DOMAIN, translation_key="login_refused", translation_placeholders=placeholders
                 ) from err
             raise UpdateFailed(
-                translation_domain=DOMAIN, translation_key="login_failed", translation_placeholders=placeholders
+                translation_domain=DOMAIN,
+                translation_key="login_rate_limited" if err.rate_limited else "login_failed",
+                translation_placeholders=placeholders,
             ) from err
         await self._save()
 
@@ -501,7 +521,9 @@ class PlenitudeCoordinator(DataUpdateCoordinator[PlenitudeData]):
         async with self._lock:
             self._refused, self._refusal = [], None
             try:
-                return await self._sync()
+                data = await self._sync()
+                await self._announce(data)
+                return data
             except (PlenitudeError, aiohttp.ClientError, TimeoutError) as err:
                 raise UpdateFailed(
                     translation_domain=DOMAIN,
@@ -511,6 +533,49 @@ class PlenitudeCoordinator(DataUpdateCoordinator[PlenitudeData]):
             finally:
                 self._report_refused()
 
+    def _event_data(self, data: PlenitudeData) -> tuple[str, dict[str, Any]] | None:
+        """What the event says about ``data``, and the mark of its newest data (None without data).
+
+        A day given in part (provisional data) is not announced yet: it is once complete, with its whole consumption.
+        """
+        if data.last_day is None:
+            return None
+        if data.last_day_hours is not None and data.last_day_hours < _day_hours(data.last_day):
+            return None
+        return data.last_day.isoformat(), {
+            "last_day": data.last_day.isoformat(),
+            "consumption": data.last_day_kwh,
+            "unit": UnitOfEnergy.KILO_WATT_HOUR,
+            "cost": data.last_day_cost,
+        }
+
+    async def _announce(self, data: PlenitudeData) -> None:
+        """Fire ``plenitude_new_data`` when the newest data moved on since the last time it was announced.
+
+        The first data of an entry are only recorded: the first import is not news, and an automation would fire for
+        every supply added. The mark is kept in the storage, so a restart does not announce the same data again.
+        """
+        event = self._event_data(data)
+        if event is None:
+            return
+        mark, payload = event
+        previous = self._state.get("announced")
+        if previous == mark:
+            return
+        self._state["announced"] = mark
+        await self._save()
+        if previous is None or mark < previous:
+            return
+        self.hass.bus.async_fire(
+            EVENT_NEW_DATA,
+            {
+                "entry_id": self.config_entry.entry_id,
+                "title": self.config_entry.title,
+                "commodity": self.commodity,
+                **payload,
+            },
+        )
+
     async def _sync(self) -> PlenitudeData:
         today = dt_util.now(ROME).date()
         yesterday = today - timedelta(days=1)
@@ -518,6 +583,7 @@ class PlenitudeCoordinator(DataUpdateCoordinator[PlenitudeData]):
         # ``first_day`` is saved when the whole history is imported: without it, the first import was never
         # completed (the first results of an interrupted one may be in the recorder) and starts again.
         first_import = not last.get(self.energy_id) or not self._state.get("first_day")
+        uncategorized: list[date] = []
         if not first_import:
             # New prices or costs: the cost history is rewritten from the stored consumption at once, before asking
             # the customer area, which may not answer (before 0.5.1 a failed sync left the old cost, or none).
@@ -547,23 +613,30 @@ class PlenitudeCoordinator(DataUpdateCoordinator[PlenitudeData]):
         else:
             last_day = _local_day(dt_util.utc_from_timestamp(last[self.energy_id][0]["start"]))
             check_from = last_day + timedelta(days=1)
-            if self._state.get("gaps_checked") != today.isoformat():
-                # Once a day, also ask again the recent days without data, in case they arrived late.
+            recheck = self._state.get("gaps_checked") != today.isoformat()
+            if recheck:
+                # Once a day, also ask again the recent days without all their data, in case it arrived late.
                 check_from = min(check_from, today - timedelta(days=RECHECK_DAYS))
-            present = await self._stored_states(_midnight_utc(check_from), {self.energy_id})
-            present_days = {_local_day(moment) for moment in present.get(self.energy_id, {})}
-            missing = [day for day in _days(check_from, yesterday) if day not in present_days]
-            if not missing:
+            category_ids = {self.category_id(slug) for slug in CATEGORY_ORDER}
+            present = await self._stored_states(_midnight_utc(check_from), {self.energy_id, *category_ids})
+            hours = Counter(_local_day(moment) for moment in present.get(self.energy_id, {}))
+            # A day is complete with all its hours: a day given in part (provisional data) is asked again.
+            missing = [day for day in _days(check_from, yesterday) if hours[day] < _day_hours(day)]
+            categorized = {_local_day(moment) for sid in category_ids for moment in present.get(sid, {})}
+            if recheck and categorized:
+                # Days with consumption but without the estimated categories, which can come later than the hours.
+                uncategorized = sorted(day for day in hours if day not in categorized)
+            if not missing and not uncategorized:
                 await self._maybe_rebuild_cost()
                 self._state["gaps_checked"] = today.isoformat()
                 await self._save()
                 return await self._summary()
             # Only the missing days: ``_import`` keeps the stored ones in between.
-            window_start = missing[0]
-            days = await self._get_days(missing)
+            window_start = min(missing[:1] + uncategorized[:1])
+            days = await self._get_days(missing) if missing else []
 
         months: list[MonthConsumption] = []
-        if any(day.hours for day in days):  # categories only follow new measured days
+        if any(day.hours for day in days) or uncategorized:  # new measured days, or days still without categories
             months = await self._get_months(sorted({(day.year, day.month) for day in _days(window_start, yesterday)}))
 
         result = await self._import(window_start, days, months, first_import)
@@ -637,8 +710,10 @@ class PlenitudeCoordinator(DataUpdateCoordinator[PlenitudeData]):
         )
         energy: dict[datetime, float] = {}
         fetched_days = set()
+        stored_hours = Counter(_local_day(moment) for moment in stored.get(self.energy_id, {}))
         for day in days:
-            if day.hours:
+            # A new answer replaces the stored hours of its day, unless it has fewer of them.
+            if day.hours and len(day.hours) >= stored_hours[day.day]:
                 fetched_days.add(day.day)
                 for reading in day.hours:
                     energy[reading.start.astimezone(UTC)] = reading.kwh
@@ -754,4 +829,5 @@ class PlenitudeCoordinator(DataUpdateCoordinator[PlenitudeData]):
             last_day=day,
             last_day_kwh=round(sum(hours.values()), 3),
             last_day_cost=round(cost, 2) if cost is not None else None,
+            last_day_hours=len(hours),
         )
