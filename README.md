@@ -46,6 +46,7 @@ It is an integration, not an add-on: it works with every installation type (Home
 - [Installation](#installation)
 - [Configuration](#configuration)
 - [What you get](#what-you-get)
+- [Automations](#automations)
 - [Cards](#cards)
 - [How it works](#how-it-works)
 - [Languages](#languages)
@@ -229,6 +230,28 @@ they are the value of the month split evenly, not daily readings.
 **Cards.** Both cards show gas too, choosing the gas entry in their settings: the volume in m³ and the cost, without
 hours, bands or categories (the day view has one value per day). The current bill starts from the period of the last
 data, since gas comes about a month late.
+
+## Automations
+When a sync brings newer data the integration fires the event `plenitude_new_data`: for electricity when a new day
+arrives with all its hours (a day given in part is announced once complete), for gas when a new month is read (a month before the current one: real days or a self-reading of the current
+month are not announced). It is not fired by the first import, nor again after a restart. Data of the event: `entry_id`,
+`title`, `commodity` (`luce` or `gas`), `last_day`, for gas `last_month` (`YYYY-MM`), `consumption` with its `unit`
+(kWh; for gas m³, or kWh when the gas is set in kWh: of the day for electricity, of the month for gas) and `cost`
+(`null` without prices or costs).
+
+```yaml
+triggers:
+  - trigger: event
+    event_type: plenitude_new_data
+    event_data:
+      commodity: gas
+actions:
+  - action: notify.notify
+    data:
+      message: >-
+        Gas {{ trigger.event.data.last_month }}: {{ trigger.event.data.consumption }}
+        {{ trigger.event.data.unit }}
+```
 
 ## Cards
 The integration ships two cards and loads them on every dashboard by itself. You do not need to install them or

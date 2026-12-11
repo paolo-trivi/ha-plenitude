@@ -64,6 +64,7 @@ from .const import (
     CONF_COMMODITY,
     CONF_SUPPLY,
     DOMAIN,
+    EVENT_NEW_DATA,
     FIRST_RESULTS_DAYS,
     HISTORY_EMPTY_RUN,
     HISTORY_MAX_DAYS,
@@ -106,6 +107,8 @@ class PlenitudeData:
     last_day: date | None = None
     last_day_kwh: float | None = None
     last_day_cost: float | None = None
+    # Electricity: the hours with data of the last day; a day given in part (provisional data) has fewer.
+    last_day_hours: int | None = None
     # Gas: the last month with a reading (its first day), its volume in m³ (Smc) and its cost.
     last_month: date | None = None
     last_month_volume: float | None = None
@@ -518,7 +521,9 @@ class PlenitudeCoordinator(DataUpdateCoordinator[PlenitudeData]):
         async with self._lock:
             self._refused, self._refusal = [], None
             try:
-                return await self._sync()
+                data = await self._sync()
+                await self._announce(data)
+                return data
             except (PlenitudeError, aiohttp.ClientError, TimeoutError) as err:
                 raise UpdateFailed(
                     translation_domain=DOMAIN,
@@ -527,6 +532,49 @@ class PlenitudeCoordinator(DataUpdateCoordinator[PlenitudeData]):
                 ) from err
             finally:
                 self._report_refused()
+
+    def _event_data(self, data: PlenitudeData) -> tuple[str, dict[str, Any]] | None:
+        """What the event says about ``data``, and the mark of its newest data (None without data).
+
+        A day given in part (provisional data) is not announced yet: it is once complete, with its whole consumption.
+        """
+        if data.last_day is None:
+            return None
+        if data.last_day_hours is not None and data.last_day_hours < _day_hours(data.last_day):
+            return None
+        return data.last_day.isoformat(), {
+            "last_day": data.last_day.isoformat(),
+            "consumption": data.last_day_kwh,
+            "unit": UnitOfEnergy.KILO_WATT_HOUR,
+            "cost": data.last_day_cost,
+        }
+
+    async def _announce(self, data: PlenitudeData) -> None:
+        """Fire ``plenitude_new_data`` when the newest data moved on since the last time it was announced.
+
+        The first data of an entry are only recorded: the first import is not news, and an automation would fire for
+        every supply added. The mark is kept in the storage, so a restart does not announce the same data again.
+        """
+        event = self._event_data(data)
+        if event is None:
+            return
+        mark, payload = event
+        previous = self._state.get("announced")
+        if previous == mark:
+            return
+        self._state["announced"] = mark
+        await self._save()
+        if previous is None or mark < previous:
+            return
+        self.hass.bus.async_fire(
+            EVENT_NEW_DATA,
+            {
+                "entry_id": self.config_entry.entry_id,
+                "title": self.config_entry.title,
+                "commodity": self.commodity,
+                **payload,
+            },
+        )
 
     async def _sync(self) -> PlenitudeData:
         today = dt_util.now(ROME).date()
@@ -781,4 +829,5 @@ class PlenitudeCoordinator(DataUpdateCoordinator[PlenitudeData]):
             last_day=day,
             last_day_kwh=round(sum(hours.values()), 3),
             last_day_cost=round(cost, 2) if cost is not None else None,
+            last_day_hours=len(hours),
         )
