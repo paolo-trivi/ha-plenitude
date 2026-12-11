@@ -42,6 +42,9 @@ All notable changes to this project are listed here. The format follows
 - Gas: a value of the current month (a self-reading, for example) was spread over all the days of the month, future
   days included. The current month is now spread only once it is over; until then only its real days before today
   are used.
+- Requests to Gigya and to the customer area had no timeout: aiohttp waits up to 5 minutes and Home Assistant's
+  sessions set none, so a request left hanging held the update, or the configuration, for that long. Every request
+  now gives up after 60 seconds (15 to connect) and the update is retried later.
 - Removing an entry closed only its Gigya login: the session of the customer area stayed open on the portal until it
   expired. The removal now also logs out of the customer area, with the account of the saved supply.
 
