@@ -195,7 +195,8 @@ Data arrive about two days late: the last two days stay empty until Plenitude pu
 
 ### Gas
 A gas supply has its own entry, with the statistics `plenitude:gas_<key>_consumo` (m³) and, with a price or costs,
-`plenitude:gas_<key>_costo` (EUR), where the key is a short hash of the PDR. A Smc is counted as a m³.
+`plenitude:gas_<key>_costo` (EUR), where the key is a short hash of the PDR. The consumption is in m³ as measured by
+the meter.
 
 The customer area gives gas **one value per month** (the meter reading); the daily view exists only for the meters
 that send daily readings. The integration writes one value per day: the real days where there are, otherwise the
@@ -203,13 +204,19 @@ value of the month spread evenly over its days, so that every month has its righ
 spike on the first day. A month read later, or with some real days, is rewritten. The last three months are checked
 again at every sync.
 
-**Unit.** Also in **Configure**: m³ (a Smc counted as a m³, the default) or kWh, Smc × the calorific value (PCS) of
+**Coefficient C.** The customer area gives the m³ measured by the meter, while the bill charges standard cubic metres:
+Smc = m³ × C, where C is the conversion coefficient printed on the bill (it depends on where the supply is). Enter it
+in **Configure**: the cost is m³ × C × the price per Smc, and in kWh the statistic is m³ × C × PCS. Without it (1, the
+default) a m³ is counted as a Smc, and the cost differs from the bill by the factor C. Changing it rewrites the gas
+statistics.
+
+**Unit.** Also in **Configure**: m³ of the meter (the default) or kWh, Smc (m³ × C) × the calorific value (PCS) of
 your bill, often 10.7 kWh/Smc, to compare gas and electricity in the Energy dashboard. Changing it rewrites the gas
 statistics; prices and costs stay per Smc. In the Energy dashboard all the gas sources should have the same unit:
 choose kWh only if the others are in kWh too, or if this is the only one.
 
-**Price.** In **Configure**: no price or a single price in euro per Smc. Costs are added as for electricity; for a
-gas supply the costs *per kWh* are per Smc.
+**Price.** In **Configure**: no price or a single price in euro per Smc, applied to m³ × C. Costs are added as for
+electricity; for a gas supply the costs *per kWh* are per Smc.
 
 **Sensors.** *Last month available* (its first day), *Gas consumption of the last month* (m³) and, with a price or
 costs, *Gas cost of the last month*.

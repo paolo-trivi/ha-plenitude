@@ -69,13 +69,18 @@ def supply_key(pod: str) -> str:
     return hashlib.sha256(pod.strip().upper().encode()).hexdigest()[:10]
 
 
-# Gas: the customer area gives one value per month (Smc), and per day only where the meter sends daily readings
-# (none on 2026-11-26). The months and the days are asked again for this many months back, in case a reading
-# arrives late or is corrected; at most GAS_HISTORY_YEARS years of history on the first import.
+# Gas: the customer area gives one value per month, the volume measured by the meter in m³, and per day only where
+# the meter sends daily readings (none on 2026-11-26). The months and the days are asked again for this many months
+# back, in case a reading arrives late or is corrected; at most GAS_HISTORY_YEARS years of history on the first import.
 GAS_RECHECK_MONTHS = 3
 GAS_HISTORY_YEARS = 3
-# Gas statistics in m³ (a Smc counted as a m³, the default) or in kWh: Smc x the gross calorific value (PCS) of the
-# bill, in kWh per Smc. The prices and the costs stay per Smc.
+# The bill converts the m³ of the meter to standard cubic metres with the conversion coefficient C printed on it:
+# Smc = m³ x C. The prices and the costs of gas are per Smc. 1 (m³ counted as Smc) when not entered.
+GAS_C = "gas_c"
+GAS_C_DEFAULT = 1.0
+GAS_C_RANGE = (0.6, 1.1)
+# Gas statistics in m³ of the meter (the default) or in kWh: Smc x the gross calorific value (PCS) of the bill, in
+# kWh per Smc.
 GAS_UNIT = "gas_unit"
 GAS_UNIT_M3 = "m3"
 GAS_UNIT_KWH = "kwh"
@@ -86,11 +91,16 @@ GAS_PCS_DEFAULT = 10.7
 GAS_PCS_RANGE = (8.0, 13.0)
 
 
+def gas_smc_per_m3(options) -> float:
+    """Smc per m³ of the meter: the conversion coefficient C of the bill, 1 when it is not entered."""
+    return float(options.get(GAS_C) or GAS_C_DEFAULT)
+
+
 def gas_factor(options) -> float:
-    """kWh per Smc of the gas statistics: the PCS when they are in kWh, 1 when they are in m³."""
+    """Unit of the gas statistics per m³ of the meter: 1 when they are in m³; in kWh, C x the PCS (kWh per Smc)."""
     if options.get(GAS_UNIT, GAS_UNIT_M3) != GAS_UNIT_KWH:
         return 1.0
-    return float(options.get(GAS_PCS) or GAS_PCS_DEFAULT)
+    return gas_smc_per_m3(options) * float(options.get(GAS_PCS) or GAS_PCS_DEFAULT)
 
 
 def statistic_prefix(key: str, commodity: str = COMMODITY_POWER) -> str:

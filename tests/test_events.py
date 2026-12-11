@@ -15,6 +15,7 @@ from custom_components.plenitude.const import (
     COMMODITY_GAS,
     COMMODITY_POWER,
     EVENT_NEW_DATA,
+    GAS_C,
     GAS_PCS,
     GAS_UNIT,
     GAS_UNIT_KWH,
@@ -164,3 +165,33 @@ async def test_electricity_day_given_in_part(recorder_mock, hass: HomeAssistant,
         await hass.config_entries.async_reload(entry.entry_id)
         await hass.async_block_till_done(wait_background_tasks=True)
         assert len(events) == 1
+
+
+@pytest.mark.parametrize(("unit", "consumption"), [({}, 30.0), ({GAS_UNIT: GAS_UNIT_KWH, GAS_PCS: 10.0}, 270.0)])
+async def test_gas_coefficient_c(
+    recorder_mock,
+    hass: HomeAssistant,
+    freezer,
+    gas_portal: GasPortal,  # noqa: F811 (the fixture of test_gas)
+    unit: dict,
+    consumption: float,
+) -> None:
+    """With the coefficient C the cost is Smc (m³ x C) x the price, as in the sensor of the last month."""
+    events = async_capture_events(hass, EVENT_NEW_DATA)
+    freezer.move_to(datetime(2026, 11, 26, 12, tzinfo=ROME))
+    gas_portal.months = {(2026, 10): 31.0}
+    entry = await setup_gas(hass, {PRICE_MODE: "single", "price": 1.2, GAS_C: 0.9, **unit})
+    assert events == []
+
+    gas_portal.months[(2026, 11)] = 30.0
+    freezer.move_to(datetime(2026, 12, 3, 12, tzinfo=ROME))
+    await entry.runtime_data.async_refresh()
+    await hass.async_block_till_done()
+    assert len(events) == 1
+    data = events[0].data
+    assert data["consumption"] == pytest.approx(consumption)  # m³ of the meter, or m³ x C x PCS
+    assert data["cost"] == pytest.approx(30.0 * 0.9 * 1.2)
+    summary = entry.runtime_data.data
+    assert summary.last_month == date(2026, 11, 1)
+    assert data["consumption"] == pytest.approx(summary.last_month_volume)
+    assert data["cost"] == pytest.approx(summary.last_month_cost)

@@ -77,16 +77,18 @@
         "data": {
           "price_mode": "Tipo di prezzo",
           "gas_unit": "Unità del consumo",
+          "gas_c": "Coefficiente di conversione (C)",
           "gas_pcs": "Potere calorifico (PCS)"
         },
         "data_description": {
-          "gas_unit": "m³: un Smc vale un m³. kWh: Smc × il potere calorifico, per confrontare gas e luce nella dashboard Energia. Se la cambi, le statistiche del gas vengono riscritte; prezzi e costi restano per Smc. Nella dashboard Energia tutte le fonti gas dovrebbero avere la stessa unità.",
+          "gas_unit": "m³: il volume misurato dal contatore. kWh: m³ × C × il potere calorifico, per confrontare gas e luce nella dashboard Energia. Se la cambi, le statistiche del gas vengono riscritte; prezzi e costi restano per Smc. Nella dashboard Energia tutte le fonti gas dovrebbero avere la stessa unità.",
+          "gas_c": "Smc per m³: il coefficiente di conversione C della tua bolletta, che trasforma i m³ del contatore negli Smc fatturati (Smc = m³ × C). Il costo è m³ × C × il prezzo per Smc; con 1 un m³ vale un Smc.",
           "gas_pcs": "kWh per Smc, solo per i kWh: il \"PCS\" della tua bolletta (spesso 0,03852 GJ/Smc = 10,7 kWh/Smc)."
         }
       },
       "gas_price": {
         "title": "Prezzo del gas per Smc",
-        "description": "Prezzo del gas in euro per metro cubo standard (Smc), come nella tua offerta, con la virgola o il punto per i decimali. Gli oneri per Smc che non sono in questo prezzo (trasporto, oneri di sistema, accise) si possono aggiungere come costi \"per kWh\", che per il gas sono per Smc.",
+        "description": "Prezzo del gas in euro per metro cubo standard (Smc), come nella tua offerta, con la virgola o il punto per i decimali. Si applica ai m³ del contatore × il coefficiente C. Gli oneri per Smc che non sono in questo prezzo (trasporto, oneri di sistema, accise) si possono aggiungere come costi \"per kWh\", che per il gas sono per Smc.",
         "data": {
           "price": "Prezzo"
         },
@@ -97,7 +99,8 @@
     },
     "error": {
       "invalid_price": "Inserisci un prezzo tra 0 e 10 euro, con la virgola o il punto per i decimali (al massimo 6), senza separatori delle migliaia.",
-      "invalid_pcs": "Inserisci un potere calorifico tra 8 e 13 kWh/Smc, con la virgola o il punto per i decimali."
+      "invalid_pcs": "Inserisci un potere calorifico tra 8 e 13 kWh/Smc, con la virgola o il punto per i decimali.",
+      "invalid_c": "Inserisci un coefficiente C tra 0,6 e 1,1, con la virgola o il punto per i decimali."
     }
   },
   "selector": {
@@ -121,8 +124,8 @@
     },
     "gas_unit": {
       "options": {
-        "m3": "m³ (Smc)",
-        "kwh": "kWh (Smc × PCS)"
+        "m3": "m³ (contatore)",
+        "kwh": "kWh (m³ × C × PCS)"
       }
     }
   },

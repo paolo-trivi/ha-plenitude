@@ -77,16 +77,18 @@
         "data": {
           "price_mode": "Price type",
           "gas_unit": "Unit of the consumption",
+          "gas_c": "Conversion coefficient (C)",
           "gas_pcs": "Calorific value (PCS)"
         },
         "data_description": {
-          "gas_unit": "m³: a Smc counted as a m³. kWh: Smc × the calorific value, to compare gas and electricity in the Energy dashboard. Changing it rewrites the gas statistics; prices and costs stay per Smc. In the Energy dashboard all the gas sources should have the same unit.",
+          "gas_unit": "m³: the volume measured by the meter. kWh: m³ × C × the calorific value, to compare gas and electricity in the Energy dashboard. Changing it rewrites the gas statistics; prices and costs stay per Smc. In the Energy dashboard all the gas sources should have the same unit.",
+          "gas_c": "Smc per m³: the conversion coefficient C of your bill, which turns the m³ of the meter into the Smc that are billed (Smc = m³ × C). The cost is m³ × C × the price per Smc; 1 counts a m³ as a Smc.",
           "gas_pcs": "kWh per Smc, only for kWh: the \"PCS\" of your bill (often 0.03852 GJ/Smc = 10.7 kWh/Smc)."
         }
       },
       "gas_price": {
         "title": "Gas price per Smc",
-        "description": "Price of the gas in euro per standard cubic metre (Smc), as in your offer, with a comma or a point for the decimals. Charges per Smc that are not in this price (transport, system charges, excise duty) can be added as costs \"per kWh\", which for gas are per Smc.",
+        "description": "Price of the gas in euro per standard cubic metre (Smc), as in your offer, with a comma or a point for the decimals. It applies to the m³ of the meter × the coefficient C. Charges per Smc that are not in this price (transport, system charges, excise duty) can be added as costs \"per kWh\", which for gas are per Smc.",
         "data": {
           "price": "Price"
         },
@@ -97,7 +99,8 @@
     },
     "error": {
       "invalid_price": "Enter a price between 0 and 10 euro, with a comma or a point for the decimals (at most 6), without thousands separators.",
-      "invalid_pcs": "Enter a calorific value between 8 and 13 kWh/Smc, with a comma or a point for the decimals."
+      "invalid_pcs": "Enter a calorific value between 8 and 13 kWh/Smc, with a comma or a point for the decimals.",
+      "invalid_c": "Enter a coefficient C between 0.6 and 1.1, with a comma or a point for the decimals."
     }
   },
   "selector": {
@@ -121,8 +124,8 @@
     },
     "gas_unit": {
       "options": {
-        "m3": "m³ (Smc)",
-        "kwh": "kWh (Smc × PCS)"
+        "m3": "m³ (meter)",
+        "kwh": "kWh (m³ × C × PCS)"
       }
     }
   },
